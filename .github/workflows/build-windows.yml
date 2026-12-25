@@ -19,6 +19,18 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Unzip program package if uploaded as one zip file
+        shell: pwsh
+        run: |
+          if (Test-Path "safha-layout-complete.zip") {
+            Expand-Archive -Path "safha-layout-complete.zip" -DestinationPath "_safha_unzip" -Force
+            Get-ChildItem -Path "_safha_unzip" -Force | Where-Object { $_.Name -ne ".github" } | ForEach-Object {
+              Copy-Item -Path $_.FullName -Destination "." -Recurse -Force
+            }
+            Remove-Item -Path "_safha_unzip" -Recurse -Force
+          }
+          if (-not (Test-Path "main.py")) { throw "main.py missing: upload safha-layout-complete.zip or the program folders" }
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
