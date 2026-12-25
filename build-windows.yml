@@ -1,0 +1,102 @@
+name: Build Windows program
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pip install -r requirements.txt "pyinstaller>=6.10,<7"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -c "import PySide6, pikepdf, PIL, docx, segno, pymupdf; print('imports ok')"
+
+      - name: Check program compiles and assets exist
+        shell: pwsh
+        run: |
+          python -m py_compile main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($p in @("main.py","requirements.txt","fonts","dict","scripts","assets","assets/safha.ico","assets/safha-doc.ico","assets/safha-template.ico","assets/safha-idml.ico","installer.iss","version_info.txt")) {
+            if (-not (Test-Path $p)) { throw "missing $p" }
+          }
+          Get-ChildItem fonts, dict, scripts, assets | Select-Object FullName
+
+      - name: Build Safha.exe
+        shell: pwsh
+        run: >
+          pyinstaller --noconfirm --clean --noupx --windowed --onefile
+          --collect-all pikepdf --collect-all PIL --collect-all pymupdf
+          --collect-all docx --collect-all segno
+          --add-data "fonts;fonts" --add-data "dict;dict"
+          --add-data "scripts;scripts" --add-data "assets;assets"
+          --hidden-import PySide6.QtQml --hidden-import PySide6.QtPdf
+          --hidden-import PySide6.QtPrintSupport
+          --icon assets/safha.ico --version-file version_info.txt
+          --name Safha main.py
+
+      - name: Smoke check exe exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path dist/Safha.exe)) { throw "Safha.exe missing" }
+          $exe = Get-Item dist/Safha.exe
+          $exe | Select-Object Name, Length
+          if ($exe.Length -lt 10000000) { throw "Safha.exe suspiciously small" }
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe missing after Inno Setup install" }
+          & $iscc /? | Select-Object -First 3
+
+      - name: Build Safha-Setup.exe installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path dist-installer/Safha-Setup.exe)) { throw "Safha-Setup.exe missing" }
+          $setup = Get-Item dist-installer/Safha-Setup.exe
+          $setup | Select-Object Name, Length
+          if ($setup.Length -lt 10000000) { throw "Safha-Setup.exe suspiciously small" }
+
+      - name: Upload portable program
+        uses: actions/upload-artifact@v7
+        with:
+          name: Safha-Windows
+          path: dist/Safha.exe
+          if-no-files-found: error
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: Safha-Setup
+          path: dist-installer/Safha-Setup.exe
+          if-no-files-found: error
