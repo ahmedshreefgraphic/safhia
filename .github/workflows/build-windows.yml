@@ -22,12 +22,17 @@ jobs:
       - name: Unzip program package if uploaded as one zip file
         shell: pwsh
         run: |
-          if (Test-Path "safha-layout-complete.zip") {
-            Expand-Archive -Path "safha-layout-complete.zip" -DestinationPath "_safha_unzip" -Force
-            Get-ChildItem -Path "_safha_unzip" -Force | Where-Object { $_.Name -ne ".github" } | ForEach-Object {
+          $zip = Get-ChildItem -Filter "*.zip" | Select-Object -First 1
+          if ($zip) {
+            Expand-Archive -Path $zip.FullName -DestinationPath "_safha_unzip" -Force
+            $main = Get-ChildItem -Path "_safha_unzip" -Recurse -Filter "main.py" | Select-Object -First 1
+            if (-not $main) { throw "main.py not found inside zip" }
+            $src = $main.Directory.FullName
+            Get-ChildItem -Path $src -Force | Where-Object { $_.Name -ne ".github" } | ForEach-Object {
               Copy-Item -Path $_.FullName -Destination "." -Recurse -Force
             }
             Remove-Item -Path "_safha_unzip" -Recurse -Force
+            Get-ChildItem -Force | Select-Object Name
           }
           if (-not (Test-Path "main.py")) { throw "main.py missing: upload safha-layout-complete.zip or the program folders" }
 
